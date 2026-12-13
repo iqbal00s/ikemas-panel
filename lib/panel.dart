@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'main.dart';
 import 'latar.dart';
 import 'login.dart';
-
-enum Peran { admin, petugas }
+import 'data.dart';
 
 class Kegiatan {
   final String judul;
@@ -17,12 +17,6 @@ class HasilMcu {
   final String info;
   final bool normal;
   const HasilMcu(this.nama, this.info, this.normal);
-}
-
-class Petugas {
-  final String nama;
-  final bool aktif;
-  const Petugas(this.nama, this.aktif);
 }
 
 const namaKategori = [
@@ -43,8 +37,8 @@ const warnaKategori = [
   Color(0xFFFFD9CF),
   Color(0xFFE3DDFF),
 ];
-const namaWarga = ['Siti Aminah', 'Andi Pratama', 'Ratna Dewi'];
 
+// Tab 0-2 untuk semua staf. Tab 3-4 hanya untuk admin.
 const judulTab = [
   [
     'Ringkasan',
@@ -55,7 +49,8 @@ const judulTab = [
     'Input hasil MCU',
     'Masukkan hasil pemeriksaan. Warga melihatnya setelah login.',
   ],
-  ['Akun petugas', 'Kelola siapa yang boleh memakai panel ini.'],
+  ['Data penduduk', 'Tambah dan kelola data penduduk Kelurahan Kalalang.'],
+  ['Akun petugas', 'Kelola petugas dan kirim undangan pendaftaran.'],
 ];
 
 class PanelScreen extends StatefulWidget {
@@ -69,7 +64,7 @@ class PanelScreen extends StatefulWidget {
 class _PanelScreenState extends State<PanelScreen> {
   int tab = 0;
   bool offline = false;
-  int menunggu = 0; // jumlah data yang antre saat offline
+  int antre = 0; // jumlah data yang antre saat offline
 
   bool get admin => widget.peran == Peran.admin;
 
@@ -100,10 +95,6 @@ class _PanelScreenState extends State<PanelScreen> {
       false,
     ),
   ];
-  final List<Petugas> daftarPetugas = [
-    const Petugas('Nurhayati', true),
-    const Petugas('Dewi Lestari', true),
-  ];
 
   // ----- isian formulir -----
   final judulC = TextEditingController();
@@ -119,8 +110,13 @@ class _PanelScreenState extends State<PanelScreen> {
   final tinggiC = TextEditingController();
   bool normalForm = true;
 
-  final namaPetugasC = TextEditingController();
-  final emailPetugasC = TextEditingController();
+  final pdNamaC = TextEditingController();
+  final pdNikC = TextEditingController();
+  final pdWaC = TextEditingController();
+  final pdDusunC = TextEditingController();
+
+  final undNamaC = TextEditingController();
+  final undWaC = TextEditingController();
 
   @override
   void dispose() {
@@ -132,8 +128,12 @@ class _PanelScreenState extends State<PanelScreen> {
       gulaC,
       beratC,
       tinggiC,
-      namaPetugasC,
-      emailPetugasC,
+      pdNamaC,
+      pdNikC,
+      pdWaC,
+      pdDusunC,
+      undNamaC,
+      undWaC,
     ]) {
       c.dispose();
     }
@@ -155,19 +155,15 @@ class _PanelScreenState extends State<PanelScreen> {
     );
   }
 
-  // ----- aksi -----
-  void _pilihTab(int i) {
-    setState(() => tab = i);
-    if (i == 3 && !admin)
-      _pesan('Akun petugas hanya bisa dikelola admin.', ok: false);
-  }
+  // ----- aksi umum -----
+  void _pilihTab(int i) => setState(() => tab = i);
 
   void _gantiJaringan() {
     if (offline) {
-      final n = menunggu;
+      final n = antre;
       setState(() {
         offline = false;
-        menunggu = 0;
+        antre = 0;
       });
       _pesan(
         n > 0
@@ -180,6 +176,14 @@ class _PanelScreenState extends State<PanelScreen> {
     }
   }
 
+  void _keluar() {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+    );
+  }
+
+  // ----- kegiatan -----
   void _simpanKegiatan() {
     if (judulC.text.trim().isEmpty) {
       _pesan('Nama kegiatan belum diisi.', ok: false);
@@ -199,7 +203,7 @@ class _PanelScreenState extends State<PanelScreen> {
       kegiatan.add(
         Kegiatan(judulC.text.trim(), '$tanggal · $tempat', kategoriForm),
       );
-      if (offline) menunggu++;
+      if (offline) antre++;
     });
     judulC.clear();
     tanggalC.clear();
@@ -222,12 +226,21 @@ class _PanelScreenState extends State<PanelScreen> {
     _pesan('Kegiatan dihapus.');
   }
 
+  // ----- hasil MCU -----
   void _simpanMcu() {
+    if (daftarPenduduk.isEmpty) {
+      _pesan(
+        'Belum ada data penduduk. Minta admin menambahkannya dulu.',
+        ok: false,
+      );
+      return;
+    }
     if (tensiC.text.trim().isEmpty || gulaC.text.trim().isEmpty) {
       _pesan('Isi minimal tekanan darah dan gula darah.', ok: false);
       return;
     }
-    final nama = namaWarga[wargaForm];
+    final idx = wargaForm >= daftarPenduduk.length ? 0 : wargaForm;
+    final nama = daftarPenduduk[idx].nama;
     setState(() {
       hasil.insert(
         0,
@@ -238,7 +251,7 @@ class _PanelScreenState extends State<PanelScreen> {
         ),
       );
       if (hasil.length > 5) hasil.removeLast();
-      if (offline) menunggu++;
+      if (offline) antre++;
     });
     tensiC.clear();
     gulaC.clear();
@@ -251,36 +264,91 @@ class _PanelScreenState extends State<PanelScreen> {
     );
   }
 
-  void _buatPetugas() {
-    if (namaPetugasC.text.trim().isEmpty || !emailPetugasC.text.contains('@')) {
-      _pesan('Isi nama dan email yang benar.', ok: false);
+  // ----- data penduduk (admin) -----
+  void _tambahPenduduk() {
+    final nama = pdNamaC.text.trim();
+    final nik = pdNikC.text.trim();
+    if (nama.isEmpty) {
+      _pesan('Nama lengkap belum diisi.', ok: false);
+      return;
+    }
+    if (!RegExp(r'^[0-9]{16}$').hasMatch(nik)) {
+      _pesan('NIK harus 16 digit angka.', ok: false);
+      return;
+    }
+    if (daftarPenduduk.any((p) => p.nik == nik)) {
+      _pesan('NIK sudah terdaftar.', ok: false);
+      return;
+    }
+    final dusun = pdDusunC.text.trim().isEmpty ? '-' : pdDusunC.text.trim();
+    setState(() {
+      daftarPenduduk.insert(0, Penduduk(nama, nik, pdWaC.text.trim(), dusun));
+      if (offline) antre++;
+    });
+    pdNamaC.clear();
+    pdNikC.clear();
+    pdWaC.clear();
+    pdDusunC.clear();
+    _pesan(
+      offline
+          ? '$nama ditambahkan di perangkat. Menunggu sinkron.'
+          : '$nama ditambahkan ke data penduduk.',
+    );
+  }
+
+  void _hapusPenduduk(Penduduk p) {
+    setState(() => daftarPenduduk.remove(p));
+    _pesan('${p.nama} dihapus dari data penduduk.');
+  }
+
+  String _nikTersamar(String nik) {
+    final akhir = nik.length >= 4 ? nik.substring(nik.length - 4) : nik;
+    return '••••••••••••$akhir';
+  }
+
+  // ----- undangan petugas (admin) -----
+  void _buatUndangan() {
+    final nama = undNamaC.text.trim();
+    final wa = undWaC.text.replaceAll(RegExp(r'[^0-9]'), '');
+    if (nama.isEmpty || wa.length < 9) {
+      _pesan('Isi nama dan nomor WhatsApp yang benar.', ok: false);
       return;
     }
     if (offline) {
-      _pesan('Membuat akun butuh internet. Kembali online dulu.', ok: false);
+      _pesan(
+        'Membuat undangan butuh internet. Kembali online dulu.',
+        ok: false,
+      );
       return;
     }
-    if (daftarPetugas.length >= 5) {
-      _pesan('Daftar contoh penuh.', ok: false);
-      return;
-    }
-    setState(() => daftarPetugas.add(Petugas(namaPetugasC.text.trim(), true)));
-    namaPetugasC.clear();
-    emailPetugasC.clear();
-    _pesan(
-      'Akun petugas dibuat. Berikan kata sandi sementara secara langsung.',
-    );
+    setState(() {
+      daftarUndangan.insert(
+        0,
+        Undangan(nama, undWaC.text.trim(), buatKode(), tanggalBatas()),
+      );
+    });
+    undNamaC.clear();
+    undWaC.clear();
+    _pesan('Undangan dibuat untuk $nama. Kirim kodenya lewat WhatsApp.');
   }
 
-  void _gantiAktif(int i, bool nilai) {
-    setState(() => daftarPetugas[i] = Petugas(daftarPetugas[i].nama, nilai));
+  String _isiPesanUndangan(Undangan u) {
+    return 'Halo ${u.nama}, Anda diundang menjadi Petugas Kesehatan IKEMAS Kalalang. '
+        'Daftar di panel IKEMAS dengan kode ${u.kode}. Kode berlaku sampai ${u.batas}.';
   }
 
-  void _keluar() {
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-    );
+  void _salinPesan(Undangan u) {
+    Clipboard.setData(ClipboardData(text: _isiPesanUndangan(u)));
+    _pesan('Pesan undangan untuk ${u.nama} disalin.');
+  }
+
+  void _kirimWa(Undangan u) {
+    // Sementara hanya contoh. Nanti dibuka ke WhatsApp memakai paket url_launcher.
+    _pesan('Membuka WhatsApp ke ${u.wa} dengan pesan terisi (contoh).');
+  }
+
+  void _gantiAktif(Akun a, bool nilai) {
+    setState(() => a.status = nilai ? 'aktif' : 'nonaktif');
   }
 
   // ----- tampilan utama -----
@@ -314,14 +382,16 @@ class _PanelScreenState extends State<PanelScreen> {
 
   Widget _isiTab() {
     switch (tab) {
-      case 0:
-        return _ringkasan();
       case 1:
         return _halamanKegiatan();
       case 2:
         return _halamanMcu();
+      case 3:
+        return admin ? _halamanPenduduk() : _ringkasan();
+      case 4:
+        return admin ? _halamanAkun() : _ringkasan();
       default:
-        return _halamanAkun();
+        return _ringkasan();
     }
   }
 
@@ -366,7 +436,10 @@ class _PanelScreenState extends State<PanelScreen> {
           _nav(Icons.dashboard_outlined, 'Ringkasan', 0),
           _nav(Icons.event_outlined, 'Kegiatan', 1),
           _nav(Icons.monitor_heart_outlined, 'Input hasil MCU', 2),
-          _nav(Icons.groups_outlined, 'Akun petugas', 3, terkunci: !admin),
+          if (admin) ...[
+            _nav(Icons.badge_outlined, 'Data penduduk', 3),
+            _nav(Icons.groups_outlined, 'Akun petugas', 4),
+          ],
           const Spacer(),
           _nav(Icons.logout, 'Keluar', -1),
         ],
@@ -374,7 +447,7 @@ class _PanelScreenState extends State<PanelScreen> {
     );
   }
 
-  Widget _nav(IconData ikon, String label, int i, {bool terkunci = false}) {
+  Widget _nav(IconData ikon, String label, int i) {
     final aktif = tab == i;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
@@ -405,12 +478,6 @@ class _PanelScreenState extends State<PanelScreen> {
                     ),
                   ),
                 ),
-                if (terkunci)
-                  const Icon(
-                    Icons.lock_outline,
-                    size: 16,
-                    color: Color(0xFFCFE0F5),
-                  ),
               ],
             ),
           ),
@@ -486,7 +553,7 @@ class _PanelScreenState extends State<PanelScreen> {
 
   Widget _chipJaringan() {
     final label = offline
-        ? 'Offline${menunggu > 0 ? ' · $menunggu menunggu sinkron' : ''}'
+        ? 'Offline${antre > 0 ? ' · $antre menunggu sinkron' : ''}'
         : 'Online · tersinkron';
     return Tooltip(
       message: 'Klik untuk simulasi online atau offline',
@@ -708,24 +775,63 @@ class _PanelScreenState extends State<PanelScreen> {
     );
   }
 
-  Widget _tag(bool normal) {
+  Widget _kosong(String teksKosong) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(22),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: const Color(0xFFB9D3F2), width: 1.5),
+      ),
+      child: Text(
+        teksKosong,
+        style: const TextStyle(fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+
+  Widget _tag(String teksTag, Color latar, Color tulisan) {
     return Container(
       height: 26,
       padding: const EdgeInsets.symmetric(horizontal: 12),
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: normal ? biruMuda : const Color(0xFFFFD9CF),
+        color: latar,
         borderRadius: BorderRadius.circular(13),
       ),
       child: Text(
-        normal ? 'Normal' : 'Perlu kontrol',
+        teksTag,
         style: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.w800,
-          color: normal ? biruTua : const Color(0xFF7A2A14),
+          color: tulisan,
         ),
       ),
     );
+  }
+
+  Widget _tagMcu(bool normal) {
+    return _tag(
+      normal ? 'Normal' : 'Perlu kontrol',
+      normal ? biruMuda : const Color(0xFFFFD9CF),
+      normal ? biruTua : const Color(0xFF7A2A14),
+    );
+  }
+
+  Widget _tagUndangan(String status) {
+    switch (status) {
+      case 'terpakai':
+        return _tag('Terpakai', const Color(0xFFEFE9DC), teksPudar);
+      case 'kedaluwarsa':
+        return _tag(
+          'Kedaluwarsa',
+          const Color(0xFFFFD9CF),
+          const Color(0xFF7A2A14),
+        );
+      default:
+        return _tag('Menunggu', biruMuda, biruTua);
+    }
   }
 
   Widget _tombolBesar(
@@ -752,7 +858,28 @@ class _PanelScreenState extends State<PanelScreen> {
     );
   }
 
-  // ===================== TAB 0: RINGKASAN =====================
+  Widget _tombolKecil(
+    String label,
+    VoidCallback ditekan, {
+    bool utama = false,
+  }) {
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        shape: const StadiumBorder(),
+        foregroundColor: utama ? biru : teksPudar,
+        side: BorderSide(color: utama ? biru : garis, width: 1.5),
+        minimumSize: const Size(0, 34),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+      ),
+      onPressed: ditekan,
+      child: Text(
+        label,
+        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+      ),
+    );
+  }
+
+  // ===================== RINGKASAN =====================
   Widget _ringkasan() {
     return Column(
       children: [
@@ -768,8 +895,8 @@ class _PanelScreenState extends State<PanelScreen> {
             _stat(
               Icons.groups_outlined,
               warnaKategori[1],
-              '128',
-              'Warga terdaftar',
+              '${daftarPenduduk.length}',
+              'Penduduk terdata',
             ),
             const SizedBox(width: 14),
             _stat(
@@ -822,13 +949,13 @@ class _PanelScreenState extends State<PanelScreen> {
                 ),
                 _baris(
                   depan: _bubble(
-                    Icons.person_add_alt,
+                    Icons.groups_outlined,
                     warnaKategori[1],
                     ukuran: 38,
                   ),
                   isi: _dua2(
-                    'Akun petugas baru dibuat',
-                    'Oleh admin kelurahan',
+                    'Posyandu Balita dan Lansia dijadwalkan',
+                    'Selasa, 1 Des · Posyandu dusun',
                   ),
                   belakang: const Text(
                     '2 hari lalu',
@@ -874,6 +1001,15 @@ class _PanelScreenState extends State<PanelScreen> {
                   warna: biruTua,
                   teksWarna: Colors.white,
                 ),
+                if (admin) ...[
+                  const SizedBox(height: 10),
+                  _tombolBesar(
+                    'Tambah penduduk',
+                    () => _pilihTab(3),
+                    warna: biruMuda,
+                    teksWarna: biruTua,
+                  ),
+                ],
               ],
             ),
           ),
@@ -910,7 +1046,7 @@ class _PanelScreenState extends State<PanelScreen> {
     );
   }
 
-  // ===================== TAB 1: KEGIATAN =====================
+  // ===================== KEGIATAN =====================
   Widget _halamanKegiatan() {
     final form = _kartu(
       Column(
@@ -995,20 +1131,7 @@ class _PanelScreenState extends State<PanelScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _judulKartu('Daftar kegiatan'),
-          if (kegiatan.isEmpty)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(22),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: const Color(0xFFB9D3F2), width: 1.5),
-              ),
-              child: const Text(
-                'Belum ada kegiatan',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ),
+          if (kegiatan.isEmpty) _kosong('Belum ada kegiatan'),
           for (int i = 0; i < kegiatan.length; i++)
             _baris(
               depan: _bubble(
@@ -1016,18 +1139,7 @@ class _PanelScreenState extends State<PanelScreen> {
                 warnaKategori[kegiatan[i].kategori],
               ),
               isi: _dua2(kegiatan[i].judul, kegiatan[i].info),
-              belakang: OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  shape: const StadiumBorder(),
-                  foregroundColor: teksPudar,
-                  side: const BorderSide(color: garis, width: 1.5),
-                ),
-                onPressed: () => _hapusKegiatan(i),
-                child: const Text(
-                  'Hapus',
-                  style: TextStyle(fontWeight: FontWeight.w800),
-                ),
-              ),
+              belakang: _tombolKecil('Hapus', () => _hapusKegiatan(i)),
             ),
         ],
       ),
@@ -1036,26 +1148,30 @@ class _PanelScreenState extends State<PanelScreen> {
     return _dua(form, daftar, fa: 10, fb: 11);
   }
 
-  // ===================== TAB 2: INPUT HASIL MCU =====================
+  // ===================== INPUT HASIL MCU =====================
   Widget _halamanMcu() {
+    final idx = wargaForm >= daftarPenduduk.length ? 0 : wargaForm;
     final form = _kartu(
       Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _judulKartu('Hasil pemeriksaan baru'),
           _label('Pilih warga'),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (int i = 0; i < namaWarga.length; i++)
-                _chip(
-                  namaWarga[i],
-                  wargaForm == i,
-                  () => setState(() => wargaForm = i),
-                ),
-            ],
-          ),
+          if (daftarPenduduk.isEmpty)
+            _kosong('Belum ada data penduduk. Minta admin menambahkannya.')
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (int i = 0; i < daftarPenduduk.length; i++)
+                  _chip(
+                    daftarPenduduk[i].nama,
+                    idx == i,
+                    () => setState(() => wargaForm = i),
+                  ),
+              ],
+            ),
           const SizedBox(height: 16),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1121,7 +1237,7 @@ class _PanelScreenState extends State<PanelScreen> {
         children: [
           _judulKartu('Terakhir diinput'),
           for (final h in hasil)
-            _baris(isi: _dua2(h.nama, h.info), belakang: _tag(h.normal)),
+            _baris(isi: _dua2(h.nama, h.info), belakang: _tagMcu(h.normal)),
         ],
       ),
     );
@@ -1129,102 +1245,29 @@ class _PanelScreenState extends State<PanelScreen> {
     return _dua(form, terakhir, fa: 11, fb: 10);
   }
 
-  // ===================== TAB 3: AKUN PETUGAS =====================
-  Widget _halamanAkun() {
-    if (!admin) {
-      return Align(
-        alignment: Alignment.topLeft,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: _kartu(
-            Column(
-              children: [
-                const SizedBox(height: 14),
-                CircleAvatar(
-                  radius: 32,
-                  backgroundColor: warnaKategori[1],
-                  child: const Icon(
-                    Icons.lock_outline,
-                    size: 28,
-                    color: biruTua,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const Text(
-                  'Hanya untuk admin',
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Petugas tidak bisa membuat atau menonaktifkan akun. Pembatasan ini nanti dijaga di sisi server, bukan hanya disembunyikan di tampilan.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 14,
-                    height: 1.55,
-                    color: teksPudar,
-                  ),
-                ),
-                const SizedBox(height: 14),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    final daftar = _kartu(
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _judulKartu('Akun petugas'),
-          for (int i = 0; i < daftarPetugas.length; i++)
-            _baris(
-              depan: CircleAvatar(
-                radius: 22,
-                backgroundColor: warnaKategori[i % 4],
-                child: Text(
-                  daftarPetugas[i].nama.substring(0, 1).toUpperCase(),
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    color: biruTua,
-                  ),
-                ),
-              ),
-              isi: _dua2(
-                daftarPetugas[i].nama,
-                'Petugas Kesehatan · ${daftarPetugas[i].aktif ? 'Aktif' : 'Nonaktif'}',
-              ),
-              belakang: Switch(
-                value: daftarPetugas[i].aktif,
-                activeTrackColor: biru,
-                onChanged: (v) => _gantiAktif(i, v),
-              ),
-            ),
-        ],
-      ),
-    );
-
+  // ===================== DATA PENDUDUK (admin) =====================
+  Widget _halamanPenduduk() {
     final form = _kartu(
       Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Buat akun petugas',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Akun dibuat oleh admin. Petugas tidak bisa mendaftar sendiri.',
-            style: TextStyle(fontSize: 13.5, height: 1.5, color: teksPudar),
-          ),
-          const SizedBox(height: 16),
-          _field('Nama lengkap', namaPetugasC, 'Contoh: Dewi Lestari'),
+          _judulKartu('Tambah penduduk'),
+          _field('Nama lengkap', pdNamaC, 'Contoh: Siti Aminah'),
           const SizedBox(height: 14),
-          _field('Email masuk', emailPetugasC, 'nama@ikemas.app'),
+          _field('NIK (16 digit)', pdNikC, '7100000000000000'),
+          const SizedBox(height: 14),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _field('Nomor WhatsApp', pdWaC, '0812xxxxxxxx')),
+              const SizedBox(width: 12),
+              Expanded(child: _field('Dusun', pdDusunC, 'Dusun 1')),
+            ],
+          ),
           const SizedBox(height: 18),
           _tombolBesar(
-            'Buat akun',
-            _buatPetugas,
+            'Tambah penduduk',
+            _tambahPenduduk,
             warna: biru,
             teksWarna: Colors.white,
           ),
@@ -1237,7 +1280,7 @@ class _PanelScreenState extends State<PanelScreen> {
               borderRadius: BorderRadius.circular(20),
             ),
             child: const Text(
-              'Kata sandi sementara diberikan langsung oleh admin, lalu petugas menggantinya saat pertama masuk.',
+              'Penduduk yang ditambahkan langsung muncul sebagai pilihan warga di menu Input hasil MCU. NIK hanya ditampilkan sebagian.',
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
@@ -1250,6 +1293,174 @@ class _PanelScreenState extends State<PanelScreen> {
       ),
     );
 
-    return _dua(daftar, form);
+    final daftar = _kartu(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _judulKartu('Daftar penduduk (${daftarPenduduk.length})'),
+          if (daftarPenduduk.isEmpty) _kosong('Belum ada penduduk'),
+          for (final p in daftarPenduduk)
+            _baris(
+              depan: CircleAvatar(
+                radius: 22,
+                backgroundColor: warnaKategori[p.nama.length % 4],
+                child: Text(
+                  p.nama.substring(0, 1).toUpperCase(),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: biruTua,
+                  ),
+                ),
+              ),
+              isi: _dua2(p.nama, 'NIK ${_nikTersamar(p.nik)} · ${p.dusun}'),
+              belakang: _tombolKecil('Hapus', () => _hapusPenduduk(p)),
+            ),
+        ],
+      ),
+    );
+
+    return _dua(form, daftar, fa: 10, fb: 11);
+  }
+
+  // ===================== AKUN PETUGAS (admin) =====================
+  Widget _halamanAkun() {
+    final petugasList = daftarAkun
+        .where((a) => a.peran == Peran.petugas)
+        .toList();
+
+    final daftar = _kartu(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _judulKartu('Akun petugas'),
+          if (petugasList.isEmpty) _kosong('Belum ada petugas'),
+          for (int i = 0; i < petugasList.length; i++)
+            _baris(
+              depan: CircleAvatar(
+                radius: 22,
+                backgroundColor: warnaKategori[i % 4],
+                child: Text(
+                  petugasList[i].nama.substring(0, 1).toUpperCase(),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: biruTua,
+                  ),
+                ),
+              ),
+              isi: _dua2(
+                petugasList[i].nama,
+                'Petugas Kesehatan · ${petugasList[i].status == 'aktif' ? 'Aktif' : 'Nonaktif'}',
+              ),
+              belakang: Switch(
+                value: petugasList[i].status == 'aktif',
+                activeTrackColor: biru,
+                onChanged: (v) => _gantiAktif(petugasList[i], v),
+              ),
+            ),
+        ],
+      ),
+    );
+
+    final form = _kartu(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Undang petugas',
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Petugas tidak bisa mendaftar sendiri. Buat kode undangan sekali pakai, lalu kirim lewat WhatsApp.',
+            style: TextStyle(fontSize: 13.5, height: 1.5, color: teksPudar),
+          ),
+          const SizedBox(height: 16),
+          _field('Nama calon petugas', undNamaC, 'Contoh: Dewi Lestari'),
+          const SizedBox(height: 14),
+          _field('Nomor WhatsApp', undWaC, '0812xxxxxxxx'),
+          const SizedBox(height: 18),
+          _tombolBesar(
+            'Buat undangan',
+            _buatUndangan,
+            warna: biru,
+            teksWarna: Colors.white,
+          ),
+          const SizedBox(height: 14),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: biruMuda,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: const Text(
+              'Kode berlaku 3 hari dan hangus setelah dipakai. Admin tidak memakai kode.',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                height: 1.5,
+                color: biruTua,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final terkirim = _kartu(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _judulKartu('Undangan terkirim'),
+          if (daftarUndangan.isEmpty) _kosong('Belum ada undangan'),
+          for (final u in daftarUndangan.take(4))
+            _baris(
+              isi: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          u.nama,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      _tagUndangan(u.status),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Kode ${u.kode} · sampai ${u.batas}',
+                    style: const TextStyle(fontSize: 12.5, color: teksPudar),
+                  ),
+                  if (u.status == 'menunggu') ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _tombolKecil('Salin pesan', () => _salinPesan(u)),
+                        _tombolKecil(
+                          'Kirim lewat WhatsApp',
+                          () => _kirimWa(u),
+                          utama: true,
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+
+    return Column(
+      children: [_dua(daftar, form), const SizedBox(height: 18), terkirim],
+    );
   }
 }
